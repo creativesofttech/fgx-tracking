@@ -1,187 +1,74 @@
-<template>
-  <div>
-    <div>
-        <h2 class="hero-title">Shipment Tracking</h2>
-      </div>
-    <div class="card-header">
-      <p class="label">Tracking input</p>
-      <span class="muted small">Enter reference</span>
-    </div>
-    <div class="input-row">
-      <input
-        v-model="query"
-        class="text-input"
-        type="text"
-        placeholder="Enter tracking / booking reference / forward number"
-      />
-      <button class="pill-btn" :disabled="submitting" @click="handleSubmit" type="button">
-        {{ submitting ? 'Searching...' : 'Submit' }}
-      </button>
-      <button class="icon-btn" title="Reset" @click="handleReset" type="button">
-        <i class="pi pi-refresh"></i>
-      </button>
-    </div>
-    <p v-if="formError" class="error-text">{{ formError }}</p>
-    <p v-if="requestError" class="error-text">{{ requestError }}</p>
-
-    <div v-if="hasResult" class="result-card panel">
-      <div class="result-header">
-        <div>
-          <p class="eyebrow">Tracking Result</p>
-          <h3 class="hero-title">
-            {{ trackingData?.Status || 'Tracking details' }}
-            <span v-if="trackingData?.AWBNo" class="badge">AWB {{ trackingData.AWBNo }}</span>
-            <span v-if="trackingData?.CourierName" class="badge muted-badge">{{ trackingData.CourierName }}</span>
-          </h3>
-          <p class="muted" v-if="bookingMeta?.service_provider">
-            Provider: {{ bookingMeta.service_provider }} | Booking type: {{ bookingMeta.booking_type || 'N/A' }}
-          </p>
-        </div>
-        <div class="meta-block">
-          <p class="label">Forward Number</p>
-          <p class="value">{{ bookingMeta?.forward_number || query }}</p>
-          <p class="muted small" v-if="bookingMeta?.booking_reference">Ref: {{ bookingMeta.booking_reference }}</p>
-        </div>
-      </div>
-
-      <div class="summary-grid" v-if="trackingData">
-        <div class="summary-card">
-          <p class="label">Origin</p>
-          <p class="value">{{ trackingData.Origin || '-' }}</p>
-          <p class="muted small">{{ trackingData.Origin_Country || 'Origin country not set' }}</p>
-        </div>
-        <div class="summary-card">
-          <p class="label">Destination</p>
-          <p class="value">{{ trackingData.Destination || '-' }}</p>
-          <p class="muted small">{{ trackingData.Destination_Country || 'Destination country not set' }}</p>
-        </div>
-        <div class="summary-card">
-          <p class="label">Vendor</p>
-          <p class="value">{{ trackingData.VendorName || trackingData.VendorName2 || trackingData.CourierName || 'N/A' }}</p>
-          <p class="muted small">{{ trackingData.ServiceName || 'Service not provided' }}</p>
-        </div>
-        <div class="summary-card">
-          <p class="label">Booked On</p>
-          <p class="value">{{ trackingData.BookingDate1 || trackingData.BookingDate || '-' }}</p>
-          <p class="muted small">Time: {{ trackingData.BookTime || '—' }}</p>
-        </div>
-        <div class="summary-card">
-          <p class="label">Delivery</p>
-          <p class="value">{{ trackingData.DeliveryDate1 || trackingData.DeliveryDate || trackingData.DeliveredDateTime || 'Pending' }}</p>
-          <p class="muted small">Time: {{ trackingData.DeliveryTime1 || trackingData.DeliveryTime || '—' }}</p>
-        </div>
-        <div class="summary-card">
-          <p class="label">Weight</p>
-          <p class="value">{{ trackingData.Weight || '-' }}</p>
-          <p class="muted small">Reference: {{ trackingData.RefNo || '—' }}</p>
-        </div>
-      </div>
-
-      <div class="timeline" v-if="events.length">
-        <div class="timeline-head">
-          <p class="label">Events</p>
-          <span class="muted small">Most recent first</span>
-        </div>
-        <div class="timeline-list">
-          <div v-for="(event, idx) in events" :key="idx" class="timeline-item">
-            <div class="bullet"></div>
-            <div class="timeline-content">
-              <div class="event-top">
-                <p class="value">{{ event.Status || 'Status update' }}</p>
-                <span class="muted small">{{ event.EventDate1 || event.EventDate }} {{ event.EventTime1 || event.EventTime }}</span>
-              </div>
-              <p class="muted">{{ event.Location || 'Location not specified' }}</p>
-              <p v-if="event.Remark" class="muted small">{{ event.Remark }}</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <p v-else class="muted">No events returned for this tracking number.</p>
-    </div>
-  </div>
-</template>
-
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '@/api/http'
-
 const route = useRoute()
-const query = ref('')
-const submitting = ref(false)
-const formError = ref('')
-const requestError = ref('')
-const trackingData = ref(null)
-const events = ref([])
-const bookingMeta = ref(null)
-
-const hasResult = computed(() => !!trackingData.value || events.value.length > 0)
-
-const parseStamp = (event) => {
-  const [day, month, year] = (event.EventDate || '').split('/').map((v) => parseInt(v, 10))
-  const time = event.EventTime || ''
-  const hours = parseInt(time.slice(0, 2) || '0', 10)
-  const minutes = parseInt(time.slice(2) || '0', 10)
-  return new Date(year || 0, (month || 1) - 1, day || 1, hours, minutes).getTime()
+const query = ref(''), busy = ref(false), error = ref(''), result = ref(null)
+const steps = ['pickup_pending', 'in_transit', 'out_for_delivery', 'delivered']
+const labels = { pickup_pending: 'Pickup Pending', in_transit: 'In Transit', out_for_delivery: 'Out For Delivery', delivered: 'Delivered', exception: 'Shipment Exception', returned: 'Returned', cancelled: 'Cancelled', unknown: 'Shipment Update', pending_awb: 'Awaiting Shipment Updates', awaiting_tracking: 'Awaiting Shipment Updates' }
+const label = status => labels[status] || 'Shipment Update'
+const progress = computed(() => steps.indexOf(result.value?.status))
+const date = value => {
+  if (!value || Number.isNaN(new Date(value).getTime())) return 'Not available yet'
+  const parts = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true }).formatToParts(new Date(value))
+  const part = type => parts.find(p => p.type === type)?.value || ''
+  return `${part('day')} ${part('month')} ${part('year')}, ${part('hour')}:${part('minute')} ${part('dayPeriod').toLowerCase()} (IST)`
 }
-
-const normalizeEvents = (list) => {
-  const safeList = Array.isArray(list) ? list : []
-  return safeList.slice().sort((a, b) => parseStamp(b) - parseStamp(a))
-}
-
-const handleSubmit = async () => {
-  formError.value = ''
-  requestError.value = ''
-  trackingData.value = null
-  events.value = []
-  bookingMeta.value = null
-
-  if (!query.value.trim()) {
-    formError.value = 'Enter a forward number to search.'
-    return
-  }
-
-  submitting.value = true
+async function search(refresh = false) {
+  if (busy.value) return
+  const reference = refresh ? result.value?.shipment_id : query.value.trim().replace(/^#/, '')
+  if (!reference) { error.value = 'Enter your shipment ID or tracking number.'; return }
+  error.value = ''
+  if (!refresh) result.value = null
+  busy.value = true
   try {
-    const { data } = await api.post('/public/track', {
-      forward_number: query.value.trim(),
-    })
-    trackingData.value = data?.data?.tracking || null
-    events.value = normalizeEvents(data?.data?.events || [])
-    bookingMeta.value = data?.data?.booking || null
+    const response = await api.post('/public/track', { reference, refresh: true })
+    result.value = response.data.data
   } catch (err) {
-    requestError.value = err.response?.data?.message || 'Unable to fetch tracking details.'
-  } finally {
-    submitting.value = false
-  }
+    error.value = err.response?.status === 429 ? 'Too many requests. Please wait a minute and try again.' : err.response?.status === 404 ? 'Shipment not found. Please check your shipment ID or tracking number.' : 'Unable to load tracking right now. Please try again shortly.'
+  } finally { busy.value = false }
 }
-
-const handleReset = () => {
-  query.value = ''
-  formError.value = ''
-  requestError.value = ''
-  trackingData.value = null
-  events.value = []
-  bookingMeta.value = null
-}
-
-const getInitialTracking = () => {
-  const qs = route.query || {}
-  const direct =
-    qs.trackingid ||
-    qs.trackingId ||
-    new URLSearchParams(window.location.search).get('trackingid') ||
-    new URLSearchParams(window.location.search).get('trackingId')
-  return direct ? String(direct) : ''
-}
-
 onMounted(() => {
-  const initial = getInitialTracking()
-  if (initial) {
-    query.value = initial
-    handleSubmit()
-  }
+  const initial = route.query.trackingid || route.query.trackingId || route.query.reference
+  if (typeof initial === 'string') { query.value = initial; search() }
 })
 </script>
+<template>
+  <section aria-labelledby="tracking-title">
+    <h1 id="tracking-title">Track your shipment</h1>
+    <form class="search-form" @submit.prevent="search()">
+      <label for="reference">Shipment ID or tracking number</label>
+      <div class="input-row">
+        <input id="reference" v-model="query" maxlength="150" placeholder="e.g. FGX23000002" autocomplete="off" required />
+        <button type="submit" :disabled="busy">{{ busy ? 'Loading…' : 'Track shipment' }}</button>
+      </div>
+    </form>
+    <p v-if="error" class="error-text" role="alert">{{ error }}</p>
+    <section v-if="result" class="journey" aria-labelledby="journey-title" :aria-busy="busy">
+      <header class="journey-heading">
+        <h2 id="journey-title">Shipment journey</h2>
+        <button class="refresh-btn" type="button" :disabled="busy || !result.can_refresh" @click="search(true)"><i class="pi pi-refresh" aria-hidden="true" /> {{ busy ? 'Refreshing…' : 'Refresh' }}</button>
+      </header>
+      <p class="shipment-id">Shipment ID: <strong>#{{ result.shipment_id }}</strong></p>
+      <p class="muted update">Last successful update: {{ date(result.last_success_at) }}</p>
+      <dl class="shipment-facts">
+        <div><dt>Shipper</dt><dd>{{ result.shipper_name || 'Not supplied' }}</dd></div>
+        <div><dt>Destination</dt><dd>{{ result.destination || 'Not supplied' }}</dd></div>
+      </dl>
+      <p v-if="result.message" class="notice" role="status">{{ result.message }}</p>
+      <ol class="milestones" aria-label="Delivery progress">
+        <li v-for="(step, index) in steps" :key="step" :class="{ reached: progress >= index }" :aria-current="result.status === step ? 'step' : undefined"><i :class="progress >= index ? 'pi pi-check-circle' : 'pi pi-circle'" aria-hidden="true" /><span>{{ label(step) }}</span></li>
+      </ol>
+      <p v-if="['exception', 'returned', 'cancelled'].includes(result.status)" class="notice">{{ label(result.status) }}</p>
+      <ol v-if="result.events?.length" class="timeline" aria-label="Shipment history">
+        <li v-for="(event, index) in result.events" :key="index">
+          <span class="timeline-dot" aria-hidden="true" />
+          <time :datetime="event.occurred_at || undefined">{{ event.occurred_at ? date(event.occurred_at) : 'Scan time not supplied' }}</time>
+          <h3>{{ label(event.status) }}</h3>
+          <p v-if="event.location" class="location"><i class="pi pi-map-marker" aria-hidden="true" /> {{ event.location }}</p>
+        </li>
+      </ol>
+      <p v-else class="empty">No tracking scans yet. Updates will appear here when available.</p>
+    </section>
+  </section>
+</template>
