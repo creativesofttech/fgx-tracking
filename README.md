@@ -1,6 +1,6 @@
 # FGX public tracking
 
-Vue tracking page backed by `fgxlogistics-portal`. Displays FGX shipment ID, shipper name, destination, last successful tracking update in IST, delivery progress and newest-first scans. Courier/API identities and raw provider remarks are omitted by the backend.
+Vue tracking page backed by `fgxlogistics-portal`. Displays FGX shipment ID, receiver name, destination, last successful tracking update in IST, delivery progress and newest-first scans. Courier/API identities and raw provider remarks are omitted by the backend.
 
 The live tracking website uses the **main** branch. Its root `index.html` and `assets/` are the committed production build, ready to serve from `public_html` without a Node.js server or copying files. Pull `main` to update the static website. The older `deploy` branch is no longer needed for hosting.
 
