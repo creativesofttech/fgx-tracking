@@ -14,4 +14,7 @@ const router = createRouter({
   routes,
 })
 
-createApp(App).use(router).mount('#app')
+const app = createApp(App)
+app.use(router)
+// The tracking view reads query parameters on mount; wait for initial navigation.
+router.isReady().then(() => app.mount('#app'))

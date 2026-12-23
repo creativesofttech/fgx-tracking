@@ -25,7 +25,8 @@ async function search(refresh = false) {
     const response = await api.post('/public/track', { reference, refresh: true })
     result.value = response.data.data
   } catch (err) {
-    error.value = err.response?.status === 429 ? 'Too many requests. Please wait a minute and try again.' : err.response?.status === 404 ? 'Shipment not found. Please check your shipment ID or tracking number.' : 'Unable to load tracking right now. Please try again shortly.'
+    const routeMissing = err.response?.status === 404 && /route .* could not be found/i.test(err.response?.data?.message || '')
+    error.value = routeMissing ? 'Tracking service is temporarily unavailable. Please try again later.' : err.response?.status === 429 ? 'Too many requests. Please wait a minute and try again.' : err.response?.status === 404 ? 'Shipment not found. Please check your shipment ID or tracking number.' : 'Unable to load tracking right now. Please try again shortly.'
   } finally { busy.value = false }
 }
 onMounted(() => {
